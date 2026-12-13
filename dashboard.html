@@ -50,7 +50,7 @@
   .step{background:#12151b;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
   .warn{background:#3a1717;border:1px solid var(--bad);color:#ffc9c9;border-radius:12px;padding:14px 16px;margin-bottom:16px}
   .warn b{color:#fff}
-  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#252a35;padding:10px 18px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;z-index:9}
+  #toast{max-width:90vw;text-align:center;position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#252a35;padding:10px 18px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;z-index:9}
   #toast.show{opacity:1}
   #power{padding:10px 20px;font-size:15px}
   #power.stop{background:#3a1b1b;color:#ff9a9a}
@@ -136,7 +136,7 @@ async function api(path, method = 'GET', body) {
   if (!r.ok) throw new Error(j.error || 'Fejl');
   return j;
 }
-function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('show'); setTimeout(() => e.classList.remove('show'), 3000); }
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('show'); setTimeout(() => e.classList.remove('show'), t.length > 40 ? 9000 : 3000); }
 
 /* ---------- 1. token / forbindelse ---------- */
 function warnServer(show) {
@@ -315,8 +315,8 @@ async function saveSettings() {
 $('#interval').onchange = $('#maxc').onchange = saveSettings;
 $('#vtest').onclick = async () => {
   toast('Tester Vinted…');
-  try { const r = await api('/api/vinted-test', 'POST', {}); toast(`Vinted virker ✓ (${r.count} opslag fundet)`); }
-  catch (e) { toast('Vinted fejl: ' + e.message); }
+  try { const r = await api('/api/vinted-test', 'POST', {}); toast(`Vinted virker ✓ (${r.count} opslag fundet, via ${r.path === 'html' ? 'siden' : 'API'})`); }
+  catch (e) { toast('Vinted fejl – se loggen forneden'); }
   refresh();
 };
 

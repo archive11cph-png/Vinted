@@ -16,7 +16,7 @@ import uuid
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from urllib.parse import parse_qsl, urlparse
+from urllib.parse import parse_qsl, urlencode, urlparse
 
 import discord
 import requests
@@ -139,9 +139,119 @@ def build_params(s):
     return domain, params
 
 
+# Vinted lukkede /api/v2/catalog/items i september 2026 (giver 404).
+# Kataloget ligger nu på api.vinted.<land>/svc-catalogue/items og kræver en anonym token,
+# og id-filtrene hedder attribute_ids[...].
+API_PARAM_MAP = {
+    "catalog_ids": "attribute_ids[catalog]", "brand_ids": "attribute_ids[brand]",
+    "size_ids": "attribute_ids[size]", "color_ids": "attribute_ids[color]",
+    "material_ids": "attribute_ids[material]", "status_ids": "attribute_ids[status]",
+}
+
+
+def api_params(params):
+    return {API_PARAM_MAP.get(k, k): v for k, v in params.items() if v not in (None, "")}
+
+
+def web_params(s):
+    """Parametre til selve kategorisiden (bruges som reserve)."""
+    pairs = []
+    url = (s.get("url") or "").strip()
+    if url:
+        u = urlparse(url)
+        pairs = [(k, v) for k, v in parse_qsl(u.query) if k not in SKIP_PARAMS and v]
+        m = re.search(r"/catalog/(\d+)", u.path)
+        if m:
+            pairs.append(("catalog[]", m.group(1)))
+    if s.get("query"):
+        pairs = [p for p in pairs if p[0] != "search_text"] + [("search_text", s["query"])]
+    if s.get("price_min") is not None:
+        pairs = [p for p in pairs if p[0] != "price_from"] + [("price_from", s["price_min"])]
+    if s.get("price_max") is not None:
+        pairs = [p for p in pairs if p[0] != "price_to"] + [("price_to", s["price_max"])]
+    pairs.append(("order", "newest_first"))
+    return pairs
+
+
+def norm_item(it, domain):
+    """Gør svar fra det nye API ens med det gamle format, så resten af koden virker."""
+    box = it.get("item_box") or {}
+    title = it.get("title") or ""
+    first = box.get("first_line")
+    brand = it.get("brand_title") or (first if first and first != title else None)
+    parts = [p.strip() for p in (box.get("second_line") or "").split("·") if p.strip()]
+    size = it.get("size_title") or (parts[0] if len(parts) > 1 else None)
+    status = it.get("status") or (parts[-1] if parts else None)
+    url = it.get("url") or f"/items/{it.get('id')}"
+    if url.startswith("/"):
+        url = f"https://www.vinted.{domain}{url}"
+    out = dict(it)
+    out.update(brand_title=brand, size_title=size, status=status, url=url)
+    return out
+
+
+def parse_ldjson(html, domain):
+    found = []
+    for m in re.finditer(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', html, re.S | re.I):
+        try:
+            data = json.loads(m.group(1))
+        except Exception:
+            continue
+        stack = [data]
+        while stack:
+            d = stack.pop()
+            if isinstance(d, list):
+                stack.extend(d)
+            elif isinstance(d, dict):
+                if d.get("@type") == "ItemList":
+                    for el in d.get("itemListElement", []):
+                        if isinstance(el, dict):
+                            found.append(el.get("item") if isinstance(el.get("item"), dict) else el)
+                else:
+                    stack.extend(v for v in d.values() if isinstance(v, (dict, list)))
+    out = []
+    for it in found:
+        url = it.get("url") or ""
+        mid = re.search(r"/items/(\d+)", url)
+        if not mid:
+            continue
+        offers = it.get("offers") or {}
+        if isinstance(offers, list):
+            offers = offers[0] if offers else {}
+        brand = it.get("brand")
+        brand = brand.get("name") if isinstance(brand, dict) else brand
+        img = it.get("image")
+        if isinstance(img, list):
+            img = img[0] if img else None
+        if isinstance(img, dict):
+            img = img.get("url")
+        if url.startswith("/"):
+            url = f"https://www.vinted.{domain}{url}"
+        out.append({"id": int(mid.group(1)), "title": it.get("name") or "", "url": url,
+                    "price": {"amount": offers.get("price"), "currency_code": offers.get("priceCurrency", "")},
+                    "photo": {"url": img}, "brand_title": brand, "size_title": None, "status": None})
+    return out
+
+
+def _cookie(sess, name):
+    for getter in (lambda: [(c.name, c.value) for c in sess.cookies.jar],
+                   lambda: [(c.name, c.value) for c in sess.cookies]):
+        try:
+            for n, v in getter():
+                if n == name:
+                    return v
+        except Exception:
+            pass
+    try:
+        return sess.cookies.get(name)
+    except Exception:
+        return None
+
+
 class Vinted:
     def __init__(self):
         self.sessions = {}
+        self.last_path = ""
 
     engine = property(lambda self: "curl_cffi" if cffi_requests else "requests")
 
@@ -155,27 +265,66 @@ class Vinted:
 
     def _session(self, domain, fresh=False):
         s = self.sessions.get(domain)
-        if s and not fresh and time.time() - s[1] < 1200:
+        if s and not fresh and time.time() - s[1] < 900:
             return s[0]
         sess = cffi_requests.Session(impersonate="chrome") if cffi_requests else requests.Session()
-        sess.get(f"https://www.vinted.{domain}/", headers=self._headers(), timeout=20, proxies=PROXIES)  # henter cookies
+        sess.get(f"https://www.vinted.{domain}/", headers=self._headers(), timeout=20, proxies=PROXIES)  # cookies + token
         self.sessions[domain] = (sess, time.time())
         return sess
 
-    def search(self, s):
-        domain, params = build_params(s)
+    def _api(self, domain, params):
+        host = f"api.vinted.{domain}"
         last = None
         for attempt in range(2):
             sess = self._session(domain, fresh=attempt == 1)
-            r = sess.get(f"https://www.vinted.{domain}/api/v2/catalog/items", params=params,
-                         headers=self._headers(api=True), timeout=20, proxies=PROXIES)
+            headers = {**self._headers(api=True), "Origin": f"https://www.vinted.{domain}",
+                       "Referer": f"https://www.vinted.{domain}/"}
+            token, anon = _cookie(sess, "access_token_web"), _cookie(sess, "anon_id")
+            if token:
+                headers["Authorization"] = f"Bearer {token}"
+            if anon:
+                headers["X-Anon-Id"] = anon
+            r = sess.get(f"https://{host}/svc-catalogue/items?{urlencode(params)}", headers=headers,
+                         timeout=20, proxies=PROXIES)
             if r.status_code in (401, 403, 429):
-                last = f"HTTP {r.status_code}"
+                last = f"HTTP {r.status_code}{'' if token else ', ingen token-cookie'}"
                 time.sleep(2)
                 continue
-            r.raise_for_status()
-            return r.json().get("items", [])
-        raise RuntimeError(f"Vinted blokerer forespørgslen ({last}). Sæt tjek-intervallet op (fx 60 sek.) og vent lidt.")
+            if r.status_code != 200:
+                raise RuntimeError(f"HTTP {r.status_code} fra {host}: {r.text[:100]!r}")
+            data = r.json()
+            items = data.get("items") if isinstance(data, dict) else None
+            if items is None:
+                raise RuntimeError(f"uventet svar fra {host}: {str(data)[:140]}")
+            return items
+        raise RuntimeError(f"afvist af {host} ({last})")
+
+    def _html(self, domain, s):
+        sess = self._session(domain)
+        r = sess.get(f"https://www.vinted.{domain}/catalog?{urlencode(web_params(s))}", headers=self._headers(),
+                     timeout=25, proxies=PROXIES)
+        if r.status_code != 200:
+            raise RuntimeError(f"HTTP {r.status_code}")
+        return parse_ldjson(r.text, domain)
+
+    def search(self, s):
+        domain, params = build_params(s)
+        errors = []
+        try:
+            items = [norm_item(i, domain) for i in self._api(domain, api_params(params))]
+            self.last_path = "api"
+            return items
+        except Exception as ex:  # noqa
+            errors.append(f"API: {ex}")
+        try:
+            items = self._html(domain, s)
+            if items:
+                self.last_path = "html"
+                return items
+            errors.append("Side: ingen opslag kunne læses")
+        except Exception as ex:  # noqa
+            errors.append(f"Side: {ex}")
+        raise RuntimeError(" | ".join(errors))
 
 
 vinted = Vinted()
@@ -541,7 +690,7 @@ def upsert_search():
 def vinted_test():
     try:
         items = vinted.search({"domain": (request.json or {}).get("domain", "dk")})
-        return jsonify(ok=True, count=len(items), engine=vinted.engine)
+        return jsonify(ok=True, count=len(items), engine=vinted.engine, path=vinted.last_path)
     except Exception as ex:  # noqa
         log(f"Vinted-test fejlede: {ex}")
         return jsonify(error=f"{type(ex).__name__}: {ex}"), 500
@@ -602,6 +751,7 @@ def test_search(sid):
             time.sleep(1)
         return jsonify(ok=True, sent=len(chosen))
     except Exception as ex:  # noqa
+        log(f"[{s['name']}] Test fejlede: {ex}")
         return jsonify(error=str(ex)), 500
 
 
