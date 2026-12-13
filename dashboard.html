@@ -1,0 +1,340 @@
+<!DOCTYPE html>
+<html lang="da">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vinted Snipebot</title>
+<style>
+  :root{--bg:#0f1115;--card:#171a21;--line:#262b36;--txt:#e7eaf0;--mut:#8b93a5;--acc:#09b1ba;--ok:#3ecf8e;--warn:#f5b942;--bad:#ef5b5b}
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--txt);font:15px/1.5 system-ui,-apple-system,Segoe UI,sans-serif}
+  .wrap{max-width:980px;margin:0 auto;padding:24px 16px 60px}
+  header{display:flex;align-items:center;justify-content:space-between;margin-bottom:20px}
+  h1{font-size:22px;margin:0}
+  h2{font-size:17px;margin:0 0 12px}
+  .pill{padding:4px 12px;border-radius:99px;font-size:13px;background:#2a2f3a;color:var(--mut)}
+  .pill.online{background:#12352a;color:var(--ok)}
+  .pill.connecting{background:#3a3010;color:var(--warn)}
+  .pill.error{background:#3a1717;color:var(--bad)}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:18px;margin-bottom:16px}
+  .card.hero{border:2px solid var(--acc)}
+  input,select{width:100%;background:#0f1218;border:1px solid var(--line);color:var(--txt);border-radius:8px;padding:10px 11px;font:inherit}
+  input:focus,select:focus{outline:2px solid var(--acc);border-color:transparent}
+  label{display:block;font-size:12px;color:var(--mut)}
+  label input,label select{margin-top:4px;font-size:15px}
+  button{background:var(--acc);color:#04292b;border:0;border-radius:8px;padding:10px 18px;font:inherit;font-weight:600;cursor:pointer;white-space:nowrap}
+  button:hover{filter:brightness(1.1)}
+  button:disabled{opacity:.5;cursor:default}
+  button.ghost{background:#252a35;color:var(--txt)}
+  button.danger{background:#3a1b1b;color:#ff9a9a}
+  a.btn{display:inline-block;background:#5865f2;color:#fff;border-radius:8px;padding:10px 18px;font-weight:600;text-decoration:none}
+  .row{display:flex;gap:10px;align-items:center}
+  .row.wrap-r{flex-wrap:wrap}
+  .grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:12px 0}
+  .wide{grid-column:span 2}
+  @media(max-width:760px){.grid{grid-template-columns:1fr 1fr}}
+  .scard{border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:12px;background:#12151b}
+  .scard.off{opacity:.55}
+  .title{font-weight:600;font-size:16px;background:transparent;border-color:transparent}
+  .title:hover{border-color:var(--line)}
+  .switch{position:relative;width:46px;height:26px;flex:none;margin:0}
+  .switch input{display:none}
+  .switch span{position:absolute;inset:0;background:#2a2f3a;border-radius:99px;transition:.2s;cursor:pointer}
+  .switch span:before{content:"";position:absolute;width:20px;height:20px;left:3px;top:3px;background:#fff;border-radius:50%;transition:.2s}
+  .switch input:checked+span{background:var(--acc)}
+  .switch input:checked+span:before{transform:translateX(20px)}
+  #log{background:#0b0d11;border-radius:10px;padding:12px;font:12.5px/1.6 ui-monospace,Menlo,Consolas,monospace;max-height:240px;overflow:auto;white-space:pre-wrap;color:#aab3c5}
+  .err{color:var(--bad);margin-top:8px}
+  .muted{color:var(--mut)}
+  .hint{font-size:12px;color:var(--mut);margin:-4px 0 0}
+  .step{background:#12151b;border:1px solid var(--line);border-radius:10px;padding:14px;margin-bottom:12px}
+  .warn{background:#3a1717;border:1px solid var(--bad);color:#ffc9c9;border-radius:12px;padding:14px 16px;margin-bottom:16px}
+  .warn b{color:#fff}
+  #toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#252a35;padding:10px 18px;border-radius:10px;opacity:0;transition:.25s;pointer-events:none;z-index:9}
+  #toast.show{opacity:1}
+  #power{padding:10px 20px;font-size:15px}
+  #power.stop{background:#3a1b1b;color:#ff9a9a}
+  [hidden]{display:none!important}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>🎯 Vinted Snipebot</h1>
+    <div class="row"><button id="power" type="button">▶ Gør online</button><span id="pill" class="pill">offline</span><a href="/logout" id="logout" class="muted" hidden>Log ud</a></div>
+  </header>
+
+  <div id="serverWarn" class="warn" hidden></div>
+
+  <!-- 1. TOKEN – altid synlig -->
+  <div class="card hero">
+    <h2>1. Sæt din Discord-token ind her</h2>
+
+    <div id="tokenBox">
+      <div class="step">
+        <b>Har du ikke en token endnu?</b>
+        <ol style="margin:8px 0 12px;padding-left:20px" class="muted">
+          <li>Tryk på knappen herunder (Discord Developer Portal).</li>
+          <li>Tryk <i>New Application</i> → giv den et navn → <i>Create</i>.</li>
+          <li>Tryk <i>Bot</i> i menuen til venstre → <i>Reset Token</i> → <i>Copy</i>.</li>
+        </ol>
+        <a class="btn" href="https://discord.com/developers/applications" target="_blank">Åbn Discord Developer Portal</a>
+      </div>
+
+      <label for="token" style="font-size:14px;color:var(--txt);margin-bottom:6px">Bot-token (indsæt her):</label>
+      <div class="row wrap-r">
+        <input id="token" type="password" placeholder="Indsæt din bot-token her…" autocomplete="off" style="flex:1;min-width:220px">
+        <button class="ghost" id="showTok" type="button">Vis</button>
+        <button id="conn" type="button">Forbind</button>
+      </div>
+      <div id="tokenMsg" class="muted" style="margin-top:8px"></div>
+      <div id="tokenErr" class="err"></div>
+      <p class="hint" style="margin-top:10px">Brug kun en rigtig <b>bot</b>-token – aldrig din egen bruger-token. Tokenen gemmes kun på din egen computer.</p>
+    </div>
+
+    <div id="connectedBox" hidden></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 style="margin:0">2. Søgninger</h2>
+      <button id="addSearch">+ Ny søgning</button>
+    </div>
+    <div id="searches"><p class="muted">Henter…</p></div>
+    <p class="muted" style="margin:6px 0 0;font-size:13px">
+      Første gang en søgning kører, ignoreres de opslag der allerede findes – derefter sendes kun nye. Tryk "Send test" for at se de 3 seneste med det samme.
+    </p>
+  </div>
+
+  <div class="card">
+    <h2>3. Indstillinger</h2>
+    <div class="grid" style="grid-template-columns:repeat(2,1fr);max-width:520px">
+      <label>Tjek hvert (sekunder, min. 10)<input type="number" id="interval" min="10"></label>
+      <label>Max opslag pr. søgning pr. runde<input type="number" id="maxc" min="1" max="30"></label>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 style="margin:0">Log</h2>
+      <button class="ghost" id="vtest">Test Vinted-forbindelse</button>
+    </div>
+    <div id="log">Ingen aktivitet endnu.</div>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let last = {}, state = null;
+
+async function api(path, method = 'GET', body) {
+  const r = await fetch(path, {method, headers: {'Content-Type': 'application/json'}, body: body ? JSON.stringify(body) : undefined});
+  let j = {}; try { j = await r.json(); } catch (e) {}
+  if (r.status === 401) { location.href = '/login'; throw new Error('Log ind først'); }
+  if (!r.ok) throw new Error(j.error || 'Fejl');
+  return j;
+}
+function toast(t) { const e = $('#toast'); e.textContent = t; e.classList.add('show'); setTimeout(() => e.classList.remove('show'), 3000); }
+
+/* ---------- 1. token / forbindelse ---------- */
+function warnServer(show) {
+  const w = $('#serverWarn');
+  w.hidden = !show;
+  if (!show) return;
+  w.innerHTML = location.protocol === 'file:'
+    ? `<b>Du har åbnet filen direkte – det virker ikke.</b><br>Dobbeltklik i stedet på <b>start.bat</b> (Windows) eller <b>start.sh</b> (Mac). Så åbner dashboardet automatisk i din browser.`
+    : `<b>Programmet svarer ikke.</b><br>Prøv at genindlæse siden om lidt. Kører programmet lokalt, skal det sorte terminalvindue stadig være åbent.`;
+}
+
+async function connect() {
+  const t = $('#token').value.trim();
+  $('#tokenErr').textContent = '';
+  if (!t) { $('#tokenErr').textContent = 'Indsæt tokenen i feltet først.'; return; }
+  $('#conn').disabled = true;
+  try { await api('/api/token', 'POST', {token: t}); $('#tokenMsg').textContent = 'Forbinder…'; }
+  catch (e) { $('#tokenErr').textContent = location.protocol === 'file:' ? 'Start programmet med start.bat / start.sh først.' : e.message; }
+  $('#conn').disabled = false;
+  refresh();
+}
+$('#conn').onclick = connect;
+$('#token').onkeydown = e => { if (e.key === 'Enter') connect(); };
+$('#showTok').onclick = () => { const i = $('#token'); i.type = i.type === 'password' ? 'text' : 'password'; $('#showTok').textContent = i.type === 'password' ? 'Vis' : 'Skjul'; };
+
+function renderPower(s) {
+  const on = s.running && (s.status === 'online' || s.status === 'connecting');
+  const b = $('#power');
+  b.className = on ? 'stop' : '';
+  b.textContent = on ? '⏹ Stop botten' : '▶ Gør online';
+  b.disabled = s.status === 'connecting';
+  $('#logout').hidden = !s.auth;
+  if (!s.running) { $('#pill').className = 'pill'; $('#pill').textContent = 'stoppet'; }
+}
+$('#power').onclick = async () => {
+  if (!state) return;
+  const on = state.running && (state.status === 'online' || state.status === 'connecting');
+  if (!on && !state.has_token) { toast('Indsæt din bot-token først'); $('#token').focus(); return; }
+  $('#power').disabled = true;
+  try { await api('/api/engine', 'POST', {running: !on}); toast(on ? 'Botten er stoppet' : 'Starter botten…'); }
+  catch (e) { toast(e.message); }
+  refresh();
+};
+
+function renderConnect(s) {
+  const pill = $('#pill');
+  pill.className = 'pill ' + s.status;
+  pill.textContent = {online: '● online', connecting: 'forbinder…', error: 'fejl', offline: 'offline'}[s.status];
+
+  const online = s.status === 'online';
+  $('#tokenBox').hidden = online;
+  $('#connectedBox').hidden = !online;
+
+  if (!online) {
+    $('#tokenMsg').textContent = s.status === 'connecting' ? 'Forbinder…' : (s.has_token ? 'Token er gemt – tryk "Gør online" øverst.' : '');
+    if (s.error) $('#tokenErr').textContent = s.error;
+    return;
+  }
+  const names = s.guilds.map(g => esc(g.name)).join(', ');
+  $('#connectedBox').innerHTML = s.guilds.length ? `
+    <div class="row wrap-r">
+      <div>✅ <b>${esc(s.bot_name)}</b> er online og sidder på: <b>${names}</b></div>
+      <a class="btn" href="${esc(s.invite)}" target="_blank">+ Tilføj til flere servere</a>
+      <button class="ghost" id="disc">Skift token</button>
+    </div>` : `
+    <div class="step">
+      <b>Næste skridt: sæt botten ind på din Discord-server</b>
+      <p class="muted" style="margin:6px 0 12px">Tryk på knappen, vælg din server og tryk Godkend. Her opdateres det automatisk.</p>
+      <div class="row wrap-r"><a class="btn" href="${esc(s.invite)}" target="_blank">Tilføj bot til min server</a>
+      <button class="ghost" id="disc">Skift token</button></div>
+      <p class="muted" style="margin:10px 0 0">⏳ Venter på at botten kommer ind…</p>
+    </div>`;
+  $('#disc').onclick = async () => { await api('/api/disconnect', 'POST'); refresh(); };
+}
+
+/* ---------- 2. søgninger ---------- */
+function channelOptions(s, guilds) {
+  let found = false;
+  let h = '<option value="">– vælg kanal –</option>';
+  for (const g of guilds) {
+    h += `<optgroup label="${esc(g.name)}">`;
+    for (const c of g.channels) {
+      const sel = c.id === s.channel_id; if (sel) found = true;
+      h += `<option value="${c.id}" ${sel ? 'selected' : ''}>#${esc(c.name)}</option>`;
+    }
+    h += '</optgroup>';
+  }
+  if (s.channel_id && !found) h += `<option value="${esc(s.channel_id)}" selected>(kanal – indlæser…)</option>`;
+  return h;
+}
+
+function card(s, st) {
+  const dom = Object.entries(st.domains).map(([k, v]) => `<option value="${k}" ${s.domain === k ? 'selected' : ''}>${v} (.${k})</option>`).join('');
+  return `<div class="scard ${s.enabled ? '' : 'off'}" data-id="${s.id}">
+    <div class="row">
+      <input class="title f-name" value="${esc(s.name)}" placeholder="Navn">
+      <label class="switch" title="Slå til/fra"><input type="checkbox" class="f-enabled" ${s.enabled ? 'checked' : ''}><span></span></label>
+    </div>
+    <label>🔗 Vinted-link (anbefalet)<input class="f-url" value="${esc(s.url)}" placeholder="Indsæt link fra Vinted – med mærke, størrelse, stand, pris osv."></label>
+    <p class="hint">Gå ind på Vinted, sæt dine filtre, kopiér linket fra adresselinjen og indsæt her. Alle filtre bliver brugt automatisk.</p>
+    <div class="grid">
+      <label class="wide">Søgeord (valgfrit)<input class="f-query" value="${esc(s.query)}" placeholder="fx nike tech fleece (tom = alt)"></label>
+      <label>Land<select class="f-domain">${dom}</select></label>
+      <label>Send til kanal<select class="f-channel">${channelOptions(s, st.guilds)}</select></label>
+      <label>Min pris<input class="f-min" type="number" value="${s.price_min ?? ''}"></label>
+      <label>Max pris<input class="f-max" type="number" value="${s.price_max ?? ''}"></label>
+      <label>Skal indeholde (komma)<input class="f-inc" value="${esc(s.include)}" placeholder="fx m, sort"></label>
+      <label>Må ikke indeholde (komma)<input class="f-exc" value="${esc(s.exclude)}" placeholder="fx fake, replica"></label>
+    </div>
+    <div class="row wrap-r">
+      <button class="ghost b-newch">+ Opret kanal til denne</button>
+      <button class="ghost b-test">Send test</button>
+      <button class="ghost b-reset">Nulstil set-liste</button>
+      <button class="danger b-del">Slet</button>
+    </div>
+  </div>`;
+}
+
+function renderSearches(st) {
+  const box = $('#searches');
+  const key = JSON.stringify([st.searches, st.guilds, st.domains]);
+  if (last.search === key) return;
+  if (box.contains(document.activeElement) && /INPUT|SELECT/.test(document.activeElement.tagName)) return;
+  last.search = key;
+  box.innerHTML = st.searches.length ? st.searches.map(s => card(s, st)).join('')
+    : '<p class="muted">Ingen søgninger endnu – tryk "+ Ny søgning".</p>';
+}
+
+function collect(el) {
+  return {
+    id: el.dataset.id, url: el.querySelector('.f-url').value, name: el.querySelector('.f-name').value,
+    query: el.querySelector('.f-query').value, domain: el.querySelector('.f-domain').value,
+    channel_id: el.querySelector('.f-channel').value,
+    price_min: el.querySelector('.f-min').value, price_max: el.querySelector('.f-max').value,
+    include: el.querySelector('.f-inc').value, exclude: el.querySelector('.f-exc').value,
+    enabled: el.querySelector('.f-enabled').checked,
+  };
+}
+
+$('#searches').addEventListener('change', async e => {
+  const el = e.target.closest('.scard'); if (!el) return;
+  try {
+    await api('/api/search', 'POST', collect(el));
+    el.classList.toggle('off', !el.querySelector('.f-enabled').checked);
+    last.search = ''; toast('Gemt ✓');
+  } catch (err) { toast(err.message); }
+});
+$('#searches').addEventListener('click', async e => {
+  const el = e.target.closest('.scard'); if (!el) return;
+  const id = el.dataset.id;
+  try {
+    if (e.target.classList.contains('b-test')) { toast('Sender test…'); await api(`/api/search/${id}/test`, 'POST'); toast('Sendte de seneste opslag til Discord ✓'); }
+    if (e.target.classList.contains('b-newch')) {
+      const sel = el.querySelector('.f-channel').value;
+      const g = state.guilds.find(g => g.channels.some(c => c.id === sel)) || state.guilds[0];
+      if (!g) return toast('Tilføj botten til en server først');
+      const nm = (el.querySelector('.f-name').value || 'ny').toLowerCase().replace(/[^a-z0-9æøå]+/g, '-');
+      const r = await api('/api/channel', 'POST', {guild_id: g.id, name: 'vinted-' + nm});
+      const data = collect(el); data.channel_id = r.id; await api('/api/search', 'POST', data);
+      toast('Kanal oprettet og valgt ✓'); last.search = ''; setTimeout(refresh, 900);
+    }
+    if (e.target.classList.contains('b-reset')) { await api(`/api/search/${id}/reset`, 'POST'); toast('Nulstillet – næste runde ignorerer eksisterende opslag igen'); }
+    if (e.target.classList.contains('b-del')) { if (confirm('Slet denne søgning?')) { await api(`/api/search/${id}`, 'DELETE'); last.search = ''; refresh(); } }
+  } catch (err) { toast(err.message); }
+});
+$('#addSearch').onclick = async () => {
+  try { await api('/api/search', 'POST', {name: 'Ny søgning', domain: 'dk', enabled: true}); last.search = ''; refresh(); }
+  catch (e) { toast(location.protocol === 'file:' ? 'Start programmet med start.bat / start.sh først' : e.message); }
+};
+
+/* ---------- 3. indstillinger + log ---------- */
+async function saveSettings() {
+  try { await api('/api/settings', 'POST', {interval: $('#interval').value || 30, max_per_cycle: $('#maxc').value || 10}); toast('Gemt ✓'); }
+  catch (e) { toast(e.message); }
+}
+$('#interval').onchange = $('#maxc').onchange = saveSettings;
+$('#vtest').onclick = async () => {
+  toast('Tester Vinted…');
+  try { const r = await api('/api/vinted-test', 'POST', {}); toast(`Vinted virker ✓ (${r.count} opslag fundet)`); }
+  catch (e) { toast('Vinted fejl: ' + e.message); }
+  refresh();
+};
+
+/* ---------- loop ---------- */
+async function refresh() {
+  try {
+    const st = await api('/api/state');
+    state = st; warnServer(false);
+    renderConnect(st); renderPower(st); renderSearches(st);
+    if (document.activeElement !== $('#interval')) $('#interval').value = st.interval;
+    if (document.activeElement !== $('#maxc')) $('#maxc').value = st.max_per_cycle;
+    $('#log').textContent = st.logs.join('\n') || 'Ingen aktivitet endnu.';
+  } catch (e) {
+    warnServer(true);
+    $('#searches').innerHTML = '<p class="muted">Ingen forbindelse til programmet.</p>';
+  }
+}
+refresh(); setInterval(refresh, 3000);
+</script>
+</body>
+</html>

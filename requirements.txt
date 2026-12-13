@@ -1,0 +1,4 @@
+discord.py>=2.4
+flask>=3.0
+requests>=2.31
+waitress>=3.0
